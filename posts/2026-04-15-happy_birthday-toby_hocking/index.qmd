@@ -57,7 +57,7 @@ We first download data on all releases, using code from [my previous post](https
 ## Download Archive web page
 
 We can download the Archive web page for `data.table` via the code below.
-Note that In R ≥ 4.5, `tools::CRAN_archive_db()` can be used, but here we use `download.file()` to give an example of how HTML can be parsed into a data table using `library(nc)`.
+Note that In R ≥ 4.5, `tools::CRAN_archive_db()` can be used, but here we use `download.file()` to give an example of how HTML can be parsed into a data table using `library(nc)`, one of my packages with strong `data.table` integration, which was recently granted a [Seal of Approval](/posts/2024-08-01-seal_of_approval-nc/)!
 
 ```{r}
 Archive <- "https://cloud.r-project.org/src/contrib/Archive/"
