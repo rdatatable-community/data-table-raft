@@ -236,7 +236,7 @@ unpivot.copy.pred <- predict(unpivot.copy.refs)
 plot(unpivot.copy.pred)+coord_cartesian(xlim=c(1e1,1e7))
 ```
 
-The result above shows that `data.table` is most efficient in terms of computation time. In this comparison, `data.table` is clearly faster than `polars` (about 10x), and much faster than `duckdb` (about 100x).
+The result above shows that `data.table` is most efficient in terms of computation time. In this comparison, `data.table` is clearly faster than the others (10-100x).
 
 ## Wide-to-long summary of functionality
 
@@ -250,7 +250,7 @@ In this section, we showed that `data.table` provides an efficient and feature-r
 
 -   `setDT` and `setDF` can be used to avoid un-necessary copies with `data.table`. In contrast, `duckdb`/`polars` require copies to/from regular R memory, which can add significant time/memory requirements.
 
--   `data.table` was fastest and most memory efficient in the comparisons we examined (both with and without consideration of copying).
+-   `data.table` had state-of-the-art speed relative to `duckdb` and `polars`.
 
 The table below summarizes support for different features in each software package (dash - means no support).
 
@@ -303,7 +303,7 @@ dcast(# wide reshape 2
   sep=".")
 ```
 
-The output above has a row for every unique combination of `Species`, `part`, and `dim`, and a column (`.`)\` for the mean of the corresponding data. The more complex reshape below involves multiple aggregations, and multiple value variables.
+The output above has a row for every unique combination of `Species`, `part`, and `dim`, and a column (`.`) for the mean of the corresponding data. The more complex reshape below involves multiple aggregations, and multiple value variables.
 
 ```{r}
 options(width=100)
@@ -389,17 +389,39 @@ The result above is consistent with previous results. Finally, we can do multipl
 duckdb::dbWriteTable(con, "iris_long_parts", iris.long.parts, overwrite=TRUE)
 DBI::dbGetQuery(# wide reshape 3
   con, '
-PIVOT iris_long_parts 
-ON Species 
-USING 
- mean(Sepal) AS Sepal_mean, 
- stddev(Sepal) AS Sepal_sd, 
- mean(Petal) AS Petal_mean, 
- stddev(Petal) AS Petal_sd 
+PIVOT iris_long_parts
+ON Species
+USING
+ mean(Sepal) AS Sepal_mean,
+ stddev(Sepal) AS Sepal_sd,
+ mean(Petal) AS Petal_mean,
+ stddev(Petal) AS Petal_sd
 GROUP BY dim')
 ```
 
 The result above is consistent with the result from `data.table::dcast`. Because all combinations of aggregation/columns must be enumerated, the `duckdb` code is a bit more repetitive than the corresponding `data.table` code (which is more convenient).
+The `duckdb` version could be useful if you want to compute a subset of combinations of variables and aggregation functions, as below:
+
+```{r}
+DBI::dbGetQuery(# wide reshape 4
+  con, '
+PIVOT iris_long_parts
+ON Species
+USING
+ mean(Sepal) AS Sepal_mean,
+ stddev(Petal) AS Petal_sd
+GROUP BY dim')
+```
+
+The way to do that using `data.table` is shown below:
+
+```{r}
+(two.combos.long <- iris.long.parts[, .(
+  Sepal_mean=mean(Sepal),
+  Petal_sd=sd(Petal)
+), by=.(Species,dim)])
+dcast(two.combos.long, dim ~ Species, value.var=c("Sepal_mean", "Petal_sd"))
+```
 
 ## Long-to-wide performance comparison
 
@@ -425,7 +447,8 @@ pivot.pred <- predict(pivot.refs)
 plot(pivot.pred)+coord_cartesian(xlim=c(1e1,1e7))
 ```
 
-The result above shows that `data.table::dcast` is about 10x slower than duckdb. Below we run a more complex benchmark which also measures computation time for the copy operation (in addition to the reshape).
+The result above shows that the three functions have comparable asymptotic speed.
+Below we run a more complex benchmark which also measures computation time for the copy operation (in addition to the reshape).
 
 ```{r atime-pivot-copy}
 seconds.limit <- 0.1
@@ -477,7 +500,7 @@ In this section, we showed that `data.table` provides an efficient and feature-r
 
 # Conclusion
 
-We have compared the reshaping functions in `data.table` to `duckdb` and `polars`. Although all three provide similar functionality for basic operations, we observed that `data.table` has several advantages for advanced/complex/efficient operations (reshaping columns which match a regex/separator, reshaping into multiple columns, avoiding copies, multiple aggregation). We also observed that the speed of `data.table` functions is comparable, if not faster, than the other packages.
+We have compared the reshaping functions in `data.table` to `duckdb` and `polars`. Although all three provide similar functionality for basic operations, we observed that `data.table` has several advantages for advanced/complex/efficient operations (reshaping columns which match a regex/separator, reshaping into multiple columns, avoiding copies, multiple aggregation). We also observed that the speed of `data.table` functions is comparable, if not faster, than the other packages (especially when un-necessary copies are avoided).
 
 ## Attribution
 
