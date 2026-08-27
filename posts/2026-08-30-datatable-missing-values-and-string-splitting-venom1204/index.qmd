@@ -1,0 +1,162 @@
+---
+title: "Practical Improvements to data.table: Missing Values and String Splitting"
+author: "Vinit Thakur"
+date: "2026-08-30"
+categories: [tips, tutorials, developer]
+draft: true
+---
+
+Recent development in `data.table` has introduced several small but useful improvements to common data manipulation workflows. This post highlights three features that make missing-value handling and string processing more flexible:
+
+- limiting consecutive fills with `nafill()` and `setnafill()`;
+- selecting `setnafill()` columns with logical vectors; and
+- extracting string components from the end with `tstrsplit(rev = TRUE)`.
+
+These changes are particularly useful when working with real-world data, where missing-value gaps and string formats are not always uniform.
+
+## Limiting consecutive missing-value fills
+
+`nafill()` and `setnafill()` efficiently replace missing values using methods such as last observation carried forward (`locf`) and next observation carried backward (`nocb`). Previously, using `locf` or `nocb` filled an entire consecutive run of missing values. This is useful when every missing value should inherit a nearby observation, but it is not always appropriate.
+
+```{r}
+#| message: false
+library(data.table)
+
+x <- c(1, NA, NA, NA, 5)
+nafill(x, type = "locf")
+```
+
+The result fills the entire missing run:
+
+```
+[1] 1 1 1 1 5
+```
+
+There are situations where a long gap should remain partially missing. The new `limit` argument makes this possible:
+
+```{r}
+nafill(x, type = "locf", limit = 1)
+```
+
+Now only the first missing value after `1` is filled:
+
+```
+[1]  1  1 NA NA  5
+```
+
+Increasing the limit allows more consecutive missing values to be filled:
+
+```{r}
+nafill(x, type = "locf", limit = 2)
+```
+
+```
+[1]  1  1  1 NA  5
+```
+
+The default is `limit = Inf`, so existing behavior is preserved when the argument is not supplied.
+
+The same functionality is available through `setnafill()` when the operation should modify a `data.table` by reference:
+
+```{r}
+DT <- data.table(
+  time = 1:5,
+  value = c(1, NA, NA, NA, 5)
+)
+
+setnafill(DT, type = "locf", cols = "value", limit = 1)
+DT
+```
+
+This is useful when the desired behavior is to fill short gaps while leaving longer gaps available for further analysis.
+
+## Selecting columns with logical vectors
+
+`setnafill()` can also now accept a logical vector in its `cols` argument. This makes dynamic column selection more convenient.
+
+For example, suppose a table contains both numeric and character columns:
+
+```{r}
+DT <- data.table(
+  id = 1:4,
+  value = c(10, NA, 30, NA),
+  score = c(5, NA, 7, 8),
+  name = c("a", "b", "c", "d")
+)
+
+sapply(DT, is.numeric)
+```
+
+The result identifies the numeric columns:
+
+```
+   id value score  name
+ TRUE  TRUE  TRUE FALSE
+```
+
+That logical vector can now be passed directly to `setnafill()`:
+
+```{r}
+setnafill(
+  DT,
+  type = "locf",
+  cols = sapply(DT, is.numeric)
+)
+```
+
+This avoids manually converting the logical selection into column names or integer positions. It is particularly useful when the columns to process depend on their type or another condition calculated from the table.
+
+Logical selections must correspond exactly to the number of columns in the `data.table`, and missing (`NA`) selections are rejected so the selected columns are unambiguous.
+
+## Reverse indexing with `tstrsplit()`
+
+`tstrsplit()` is useful for splitting character vectors into components.
+
+```{r}
+x <- c(
+  "user:project:2026",
+  "user:project:2026:backup"
+)
+
+tstrsplit(x, ":", fixed = TRUE)
+```
+
+Traditional splitting is naturally anchored at the beginning of each string. This becomes less convenient when the number of components varies but the information needed is always near the end.
+
+The new `rev` argument allows extraction to be anchored from the end of each string:
+
+```{r}
+tstrsplit(x, ":", fixed = TRUE, rev = TRUE)
+```
+
+With reverse indexing, the components are considered relative to the end of each string. This makes it easier to work with strings containing a variable number of delimiters when the desired component is the last or second-to-last element.
+
+For example, consider file-like strings:
+
+```{r}
+files <- c(
+  "project:data:2026.csv",
+  "archive:project:data:2026.csv",
+  "backup:archive:project:data:2026.csv"
+)
+
+tstrsplit(files, ":", fixed = TRUE, rev = TRUE)
+```
+
+If the information of interest is located at the end of each string, reverse indexing avoids manually reversing strings or calculating the number of components first. This is especially useful for parsing identifiers, file paths, hierarchical labels, and other strings whose prefixes may vary in length.
+
+## Why these changes matter
+
+These features are relatively small additions to the API, but they address common situations encountered when working with real data.
+
+- With `limit`, missing-value filling can be controlled rather than being all-or-nothing.
+- With logical column selection, `setnafill()` can work naturally with programmatically determined groups of columns.
+- With reverse indexing, `tstrsplit()` becomes more convenient for strings where the useful information is anchored at the end rather than the beginning.
+
+Together, these changes make existing `data.table` functionality more expressive while preserving the concise syntax and efficient execution that users expect.
+
+## Conclusion
+
+The goal of these improvements is not to introduce completely new workflows, but to make common workflows easier to express.
+
+`nafill()` and `setnafill()` now provide finer control over consecutive missing values and more flexible column selection, while `tstrsplit()` can now work naturally from the end of a string. These additions are small examples of how improvements to an established API can make everyday data manipulation more predictable and convenient.
