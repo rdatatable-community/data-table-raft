@@ -1,0 +1,289 @@
+---
+title: "Making data.table Output and APIs More Consistent"
+author: "Vinit Thakur"
+date: "2026-09-06"
+categories: [tips, tutorials, developer]
+draft: true
+---
+
+Recent improvements to `data.table` have also focused on making existing functionality more predictable and easier to use.
+
+These changes range from improvements to `print.data.table()` and date conversion to more natural expression handling in `dcast()` and clearer diagnostics around `.SD`.
+
+This post highlights several of these improvements:
+
+- making `print.data.table()` respect console width more consistently
+- optionally displaying the total number of columns when printing
+- fixing an edge case when suppressing both row and column names
+- preserving names when converting to `IDate` and `ITime`
+- allowing raw expressions in `dcast(subset = )`
+- providing clearer diagnostics for assignments involving `.SD`
+
+Together, these changes improve the consistency of `data.table` behavior without changing the concise syntax that users are familiar with.
+
+## Making `print.data.table()` respect console width
+
+Printing a wide `data.table` can become difficult when column names or their contents are longer than the available console width.
+
+`print.data.table()` already provides width-aware printing and truncation through arguments such as `trunc.cols`, but long column names could still cause parts of the output to exceed the configured console width.
+
+For example, consider a table with very long column names:
+
+```{r}
+#| message: false
+library(data.table)
+
+DT <- data.table(
+  this_is_a_very_long_column_name = 1:3,
+  another_extremely_long_column_name = 4:6,
+  third_column_with_a_long_name = 7:9
+)
+
+DT
+```
+
+When the available console width is small, the column names themselves can consume most of the available space.
+
+The printing logic has been improved so that long column names are truncated using the existing character truncation mechanism.
+
+For example:
+
+```{r}
+options(width = 50)
+
+print(
+  DT,
+  trunc.cols = TRUE
+)
+```
+
+The output can now keep long column names within the available width instead of allowing them to extend beyond the configured console width.
+
+The same width-aware behavior is applied to the footer describing columns that were not shown. This means that both the visible column headers and the hidden-column summary are considered when constructing the printed output.
+
+The goal is to make wide tables easier to inspect in terminals, notebooks, and other environments where the available display width is limited.
+
+## Showing the total number of columns
+
+Another improvement to `print.data.table()` is the ability to display the total number of columns in the printed header.
+
+For a table with many columns, seeing only the columns that fit on screen does not always make it obvious how wide the original table actually is.
+
+An optional `show.ncols` argument provides a way to display this information.
+
+For example:
+
+```{r}
+DT <- data.table(
+  a = 1:3,
+  b = 4:6,
+  c = 7:9
+)
+
+print(DT, show.ncols = TRUE)
+```
+
+The output can indicate that the table contains three columns even when the displayed output is truncated.
+
+The behavior can also be controlled through the corresponding `datatable.show.ncols` option.
+
+This is particularly useful when working interactively with wide data tables because the printed representation communicates both what is currently visible and how many columns the table contains in total.
+
+When column truncation is enabled, the output can also communicate how many variables are not shown. This provides additional context without requiring users to inspect `ncol(DT)` separately.
+
+## Printing without row and column names
+
+Another printing issue occurred when both column names and row names were suppressed.
+
+For example:
+
+```{r}
+DT <- data.table(
+  x = 1:3,
+  y = 4:6
+)
+
+print(
+  DT,
+  col.names = "none",
+  row.names = FALSE
+)
+```
+
+Previously, this combination could result in no data being printed.
+
+The problem was related to the internal handling of the header when row names were disabled. The printing logic expected row markers that were not present when `row.names = FALSE`.
+
+The implementation was changed to remove the header based on its position rather than relying on the presence of those row markers. This allows the data rows to be printed correctly even when both row names and column names are suppressed.
+
+The change is small, but it improves the consistency of the printing API by ensuring that valid combinations of printing options do not unexpectedly produce an empty result.
+
+## Preserving names with `as.IDate()` and `as.ITime()`
+
+Another consistency improvement concerns conversion to `IDate` and `ITime`.
+
+Consider a named vector:
+
+```{r}
+x <- c(
+  first = "2026-01-01",
+  second = "2026-01-02"
+)
+```
+
+When converting vectors to different date or time representations, preserving names can be important because the names may contain information associated with each observation.
+
+Base R conversion functions such as `as.Date()` preserve vector names.
+
+The corresponding `data.table` conversion functions have been updated so that `as.IDate()` and `as.ITime()` preserve names as well.
+
+For example:
+
+```{r}
+dates <- as.IDate(x)
+
+names(dates)
+```
+
+The names are retained:
+
+```r
+[1] "first"  "second"
+```
+
+This makes the behavior of these conversion functions more consistent with base R and avoids unexpectedly losing metadata during conversion.
+
+The change does not alter the underlying date or time conversion itself. It simply ensures that names associated with the input vector are retained in the resulting object.
+
+## Raw expressions in `dcast(subset = )`
+
+Another API consistency improvement involves the `subset =` argument of `dcast()`.
+
+`dcast()` is commonly used to reshape data from long to wide form.
+
+For example:
+
+```{r}
+DT <- data.table(
+  id = c(1, 1, 2, 2),
+  variable = c("x", "y", "x", "y"),
+  value = c(10, 20, 30, 40)
+)
+
+dcast(
+  DT,
+  id ~ variable,
+  value.var = "value"
+)
+```
+
+The `subset =` argument can be used when only a subset of the input rows should participate in the reshaping operation.
+
+The interface has been extended to support raw logical expressions directly. This allows users to write conditions in a form that is closer to normal R expressions rather than having to wrap them in additional syntax.
+
+For example:
+
+```{r}
+dcast(
+  DT,
+  id ~ variable,
+  value.var = "value",
+  subset = value > 20
+)
+```
+
+The expression can be evaluated directly as a condition for selecting the rows used by `dcast()`. This brings the interface closer to the behavior users may already expect from functions such as `base::subset()`.
+
+The change is intentionally focused on extending the accepted expression form while preserving existing usage.
+
+## Clearer diagnostics for assignments involving `.SD`
+
+`.SD` is one of the most useful features in `data.table` for working with subsets of columns inside `j`.
+
+For example:
+
+```{r}
+DT <- data.table(
+  group = c("a", "a", "b", "b"),
+  x = 1:4,
+  y = 5:8
+)
+
+DT[
+  ,
+  lapply(.SD, mean),
+  by = group,
+  .SDcols = c("x", "y")
+]
+```
+
+`.SD` represents a snapshot of the selected columns for the current evaluation.
+
+This behavior can become surprising when a local assignment is made to a column that is also part of `.SD`.
+
+For example, a user may expect an assignment inside `j` to immediately change the value seen through `.SD`. However, `.SD` retains the relevant snapshot for the evaluation.
+
+To make this behavior easier to recognize, diagnostics have been improved to warn about local writes to columns referenced by `.SD`.
+
+The warning is intended to identify situations where the code may not behave as a user expects without changing the existing semantics of `.SD`.
+
+The implementation uses a recursive scan of expressions to identify writes to columns that are also referenced by `.SD`. Importantly, the scanner distinguishes assignments from ordinary reads so that expressions which only access `.SD` columns do not generate unnecessary warnings.
+
+For example, ordinary operations such as:
+
+```{r}
+DT[
+  ,
+  .SD * 2,
+  .SDcols = c("x", "y")
+]
+```
+
+are not treated as local writes.
+
+The diagnostic also takes nested `data.table` expressions into account so that assignments belonging to a different scope are not incorrectly reported.
+
+This makes the behavior more explicit while preserving the existing reference semantics.
+
+## Clarifying the `..` prefix for package developers
+
+Another part of the work focused on making the behavior of the `..` prefix clearer for package developers.
+
+The `..` prefix is commonly used in `data.table` expressions to explicitly refer to variables from the calling environment.
+
+For example:
+
+```{r}
+cols <- c("x", "y")
+
+DT[
+  ,
+  ..cols
+]
+```
+
+When this syntax is used inside an R package, `R CMD check` may report a NOTE because the package checking tools cannot necessarily determine that the referenced variables are intentional.
+
+The documentation has been expanded to explain why this happens and how package developers can address it.
+
+The guidance covers approaches such as `globalVariables()`, `with = FALSE`, and the newer `env =` interface.
+
+The goal is to make it easier for package authors to understand whether a NOTE represents an actual problem or simply reflects how `data.table` evaluates expressions.
+
+## Why these changes matter
+
+Many of these changes are small individually, but they address a common theme: users should be able to predict how `data.table` behaves.
+
+Printing improvements make wide tables easier to inspect without exceeding the available console width. Optional column-count information provides more context when only part of a table is visible. The printing edge-case fix ensures that combinations of valid arguments behave as expected.
+
+Preserving names in `as.IDate()` and `as.ITime()` makes those conversions more consistent with base R. Supporting raw expressions in `dcast(subset = )` allows users to write more natural conditions. Improved `.SD` diagnostics make potentially confusing reference semantics more visible.
+
+Better documentation around `..` helps package developers understand how `data.table` expressions interact with `R CMD check`. These changes all improve the experience of using `data.table` without requiring users to learn a completely new API.
+
+## Conclusion
+
+The evolution of a mature package often involves more than adding large new functions. Small improvements to existing interfaces can have a significant effect on usability and predictability.
+
+The printing improvements make it easier to understand wide tables, while the date conversion changes preserve information that users may expect to retain. The improvements to `dcast()` make its expression interface more natural, and the additional `.SD` diagnostics make subtle evaluation behavior easier to identify.
+
+Together with the missing-value and string-processing improvements discussed in the previous post, these changes demonstrate how incremental API improvements can make everyday `data.table` workflows more consistent and easier to use.
